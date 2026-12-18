@@ -1161,5 +1161,112 @@ pintarLista();
 if (location.hash.startsWith('#sede=')) elegirSede(decodeURIComponent(location.hash.slice(6)));
 else if (location.hash.length > 1) elegir(decodeURIComponent(location.hash.slice(1)));
 </script>
+<script>/* DESCARGAS: todos los segmentos juntos en PDF (imprimir → Guardar como PDF) o en Markdown. */
+(function () {
+  if (typeof D === 'undefined' || !D || !D.segmentos || document.getElementById('descargas')) return;
+  const n = (x, d = 0) => x == null || x === '' ? '—' : Number(x).toLocaleString('es-PE', { maximumFractionDigits: d });
+  const e = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const md = s => String(s ?? '').replace(/\|/g, '\\|').replace(/\n/g, ' ');
+  const hora = v => (v.Inicio || '') + (v.Fin ? '–' + String(v.Fin).split(' ').pop() : '');
+  const tras = v => v.Traslape_frontal_pct == null ? '—' : n(v.Traslape_frontal_pct) + ' %';
+  const segs = () => [...D.segmentos].sort((a, b) => String(a.sede).localeCompare(String(b.sede)) || String(a.nro).localeCompare(String(b.nro)));
+  const hoy = () => new Date().toISOString().slice(0, 10);
+  const resumen = l => {
+    const ok = l.filter(s => s.estado === 'OK').length;
+    return { seg: l.length, ok, rev: l.length - ok, fotos: l.reduce((a, s) => a + (+s.fotos || 0), 0),
+             ha: l.reduce((a, s) => a + (+s.ha || 0), 0), sedes: [...new Set(l.map(s => s.sede))] };
+  };
+
+  // ---------- Markdown ----------
+  function markdown() {
+    const l = segs(), r = resumen(l);
+    let t = `# ${D.titulo}\n\nActualizado el ${D.generado} · ${r.seg} segmentos en ${r.sedes.length} sede(s) · ` +
+            `${r.ok} OK · ${r.rev} por revisar · ${n(r.fotos)} fotos · ${n(r.ha, 1)} ha\n\n`;
+    t += '| Sede | Segmento | Estado | Vuelos | Fotos | Área (ha) | Observación |\n|---|---|---|---:|---:|---:|---|\n';
+    for (const s of l) t += `| ${md(s.sede)} | ${md(s.nro)} | ${md(s.estado)} | ${n(s.vuelos)} | ${n(s.fotos)} | ${n(s.ha, 2)} | ${md((s.obs || []).join('; '))} |\n`;
+    let sede = null;
+    for (const s of l) {
+      if (s.sede !== sede) { sede = s.sede; t += `\n## Sede ${sede}\n`; }
+      t += `\n### Segmento ${s.nro} — ${s.estado}\n\n`;
+      t += `- Sede **${md(s.sede)}** · Vuelos **${n(s.vuelos)}** · Fotos **${n(s.fotos)}** · Área **${n(s.ha, 2)} ha** · Cámara **${md(s.camara || '—')}**` +
+           (s.sin_gps ? ` · Sin GPS **${n(s.sin_gps)}**` : '') + (s.repetidas ? ` · Fotos repetidas **${n(s.repetidas)}**` : '') + '\n';
+      if (s.rtk) t += `- RTK **${md(s.rtk)}**${s.rtk_prec ? ' (' + md(s.rtk_prec) + ')' : ''}\n`;
+      t += `- Revisado **${md(s.fecha || '—')}**\n`;
+      t += (s.obs || []).length ? (s.obs.map(o => `- ⚠ ${md(o)}`).join('\n') + '\n') : '- Sin observaciones: listo para procesar.\n';
+      if ((s.por_vuelo || []).length) {
+        t += '\n| Vuelo | Fotos | Altura | Huella | Traslape frontal | Área | RTK | Hora |\n|---|---:|---:|---|---:|---:|---|---|\n';
+        for (const v of s.por_vuelo) t += `| ${md(v.Vuelo)} | ${n(v.Fotos)} | ${n(v.Altura_media_m, 1)} m | ${md(v.Huella_m)} m | ${tras(v)} | ${n(v.Area_ha, 2)} ha | ${md(v.RTK || '—')} | ${md(hora(v))} |\n`;
+      }
+      if ((s.entre || []).length) {
+        t += '\n| Entre vuelos | Traslape | Distancia | Situación |\n|---|---:|---:|---|\n';
+        for (const x of s.entre) t += `| ${md(x.Vuelo_A)} – ${md(x.Vuelo_B)} | ${n(x.Traslape_ha, 2)} ha | ${n(x.Distancia_m, 1)} m | ${md(x.Situacion)} |\n`;
+      }
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['\ufeff' + t], { type: 'text/markdown;charset=utf-8' }));
+    a.download = `CONTROL_PREVIO_${hoy()}.md`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+
+  // ---------- PDF (página para imprimir; en el diálogo elegir «Guardar como PDF») ----------
+  function pdf() {
+    const l = segs(), r = resumen(l);
+    const chip = s => `<span class="chip ${s === 'OK' ? 'ok' : s === 'REVISAR' ? 'rev' : 'err'}">${e(s)}</span>`;
+    let h = `<h1>${e(D.titulo)}</h1><p class="sub">Actualizado el ${e(D.generado)} · ${r.seg} segmentos en ${r.sedes.length} sede(s)</p>
+      <div class="kpis"><div><b>${r.seg}</b>segmentos</div><div class="ok"><b>${r.ok}</b>OK</div><div class="rev"><b>${r.rev}</b>por revisar</div>
+      <div><b>${n(r.fotos)}</b>fotos</div><div><b>${n(r.ha, 1)}</b>hectáreas</div></div>
+      <table><thead><tr><th>Sede</th><th>Segmento</th><th>Estado</th><th class="n">Vuelos</th><th class="n">Fotos</th><th class="n">Área</th><th>Observación</th></tr></thead><tbody>
+      ${l.map(s => `<tr><td>${e(s.sede)}</td><td>${e(s.nro)}</td><td>${chip(s.estado)}</td><td class="n">${n(s.vuelos)}</td><td class="n">${n(s.fotos)}</td>
+        <td class="n">${n(s.ha, 1)} ha</td><td class="obs">${e((s.obs || []).join('; '))}</td></tr>`).join('')}</tbody></table>`;
+    let sede = null;
+    for (const s of l) {
+      if (s.sede !== sede) { sede = s.sede; h += `<h2 class="sede">Sede ${e(sede)}</h2>`; }
+      h += `<section><h3>Segmento ${e(s.nro)} ${chip(s.estado)}</h3>
+        <p class="datos">Sede <b>${e(s.sede)}</b> · Vuelos <b>${n(s.vuelos)}</b> · Fotos <b>${n(s.fotos)}</b> · Área <b>${n(s.ha, 2)} ha</b> · Cámara <b>${e(s.camara || '—')}</b>
+        ${s.sin_gps ? ` · Sin GPS <b>${n(s.sin_gps)}</b>` : ''}${s.repetidas ? ` · Fotos repetidas <b>${n(s.repetidas)}</b>` : ''}</p>
+        ${s.rtk ? `<p class="datos">RTK <b>${e(s.rtk)}</b>${s.rtk_prec ? ' (' + e(s.rtk_prec) + ')' : ''}</p>` : ''}
+        <p class="datos">Revisado <b>${e(s.fecha || '—')}</b></p>
+        ${(s.obs || []).length ? '<ul>' + s.obs.map(o => `<li>${e(o)}</li>`).join('') + '</ul>' : '<p>Sin observaciones: listo para procesar.</p>'}
+        ${(s.por_vuelo || []).length ? `<table><thead><tr><th>Vuelo</th><th class="n">Fotos</th><th class="n">Altura</th><th>Huella</th><th class="n">Traslape frontal</th><th class="n">Área</th><th>RTK</th><th>Hora</th></tr></thead><tbody>
+          ${s.por_vuelo.map(v => `<tr><td>${e(v.Vuelo)}</td><td class="n">${n(v.Fotos)}</td><td class="n">${n(v.Altura_media_m, 1)} m</td><td>${e(v.Huella_m)} m</td>
+            <td class="n">${tras(v)}</td><td class="n">${n(v.Area_ha, 2)} ha</td><td>${e(v.RTK || '—')}</td><td>${e(hora(v))}</td></tr>`).join('')}</tbody></table>` : ''}
+        ${(s.entre || []).length ? `<table><thead><tr><th>Entre vuelos</th><th class="n">Traslape</th><th class="n">Distancia</th><th>Situación</th></tr></thead><tbody>
+          ${s.entre.map(x => `<tr><td>${e(x.Vuelo_A)} – ${e(x.Vuelo_B)}</td><td class="n">${n(x.Traslape_ha, 2)} ha</td><td class="n">${n(x.Distancia_m, 1)} m</td><td>${e(x.Situacion)}</td></tr>`).join('')}</tbody></table>` : ''}
+        </section>`;
+    }
+    const css = `@page{size:A4;margin:14mm 12mm}*{box-sizing:border-box}body{font:10.5px/1.4 "Segoe UI",Roboto,Arial,sans-serif;color:#1f2933;margin:0}
+      h1{font-size:19px;margin:0}.sub{color:#6b7280;margin:2px 0 10px}h2.sede{font-size:15px;margin:16px 0 6px;padding:4px 8px;background:#1f5fa8;color:#fff;border-radius:4px;break-after:avoid}
+      h3{font-size:13px;margin:0 0 4px;display:flex;gap:8px;align-items:center}section{border:1px solid #dde2ea;border-radius:6px;padding:8px 10px;margin:0 0 8px;break-inside:avoid}
+      .datos{margin:1px 0;color:#4b5563}.datos b{color:#1f2933}ul{margin:3px 0 4px 16px;padding:0}p{margin:2px 0}
+      table{border-collapse:collapse;width:100%;margin:5px 0}th,td{text-align:left;padding:2px 6px;border-bottom:1px solid #e5e7eb;white-space:nowrap}th{color:#6b7280;font-weight:600}
+      td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}td.obs{white-space:normal;max-width:300px}tr{break-inside:avoid}
+      .chip{font-size:9.5px;font-weight:700;padding:1px 7px;border-radius:999px}.chip.ok{background:#e3f4e6;color:#2f9e44}.chip.rev{background:#fdf0dc;color:#b45309}.chip.err{background:#fbe3e3;color:#c62828}
+      .kpis{display:flex;gap:8px;margin:0 0 10px}.kpis div{flex:1;border:1px solid #dde2ea;border-radius:6px;padding:5px 8px;color:#6b7280}.kpis b{display:block;font-size:16px;color:#1f2933}
+      .kpis .ok b{color:#2f9e44}.kpis .rev b{color:#b45309}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}`;
+    const f = document.createElement('iframe');
+    f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
+    document.body.appendChild(f);
+    const d = f.contentDocument;
+    d.open();
+    d.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>CONTROL_PREVIO_${hoy()}</title><style>${css}</style></head><body>${h}</body></html>`);
+    d.close();
+    setTimeout(() => { f.contentWindow.focus(); f.contentWindow.print(); setTimeout(() => f.remove(), 60000); }, 300);
+  }
+
+  // ---------- botones junto al título ----------
+  const st = document.createElement('style');
+  st.textContent = `#descargas{margin-left:auto;display:flex;gap:6px}#descargas button{border:1px solid var(--borde);background:var(--panel);color:var(--texto);
+    border-radius:999px;padding:4px 12px;cursor:pointer;font:inherit;font-size:13px}#descargas button:hover{border-color:var(--acento);color:var(--acento)}
+    @media (max-width:760px){#descargas{margin-left:0}}`;
+  document.head.appendChild(st);
+  const caja = document.createElement('div');
+  caja.id = 'descargas';
+  caja.innerHTML = '<button type="button" data-a="pdf" title="Todos los segmentos juntos. En la ventana de impresión elige «Guardar como PDF».">⬇ PDF</button>' +
+                   '<button type="button" data-a="md" title="Todos los segmentos juntos en un archivo Markdown (.md)">⬇ Markdown</button>';
+  caja.addEventListener('click', ev => { const b = ev.target.closest('button'); if (b) (b.dataset.a === 'pdf' ? pdf : markdown)(); });
+  (document.querySelector('header') || document.body).appendChild(caja);
+})();
+</script>
 </body>
 </html>
